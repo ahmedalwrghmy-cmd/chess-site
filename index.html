@@ -242,6 +242,8 @@
 .board-stage { flex: 1 1 0 !important; min-height: 0; overflow: hidden; }
 #btnSkills .ico svg { width: 20px; height: 20px; }
 [data-me="w"] .stat-val.b, [data-me="b"] .stat-val.w { display: none; }
+#multipvBox { max-height: 112px; overflow-y: auto; }
+#lvl { margin-bottom: 8px; }
 </style>
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -1352,55 +1354,7 @@
       this.ready = false;
       this.activeCancelFinish = null;
     },
-    async init() {
-      if (this.ready && this.worker) return true;
-      this.resetWorker();
-      const setText = text => { const el = $('progressDetail'); if (el) el.textContent = text; };
-      const handshake = (scriptUrl, seconds) => new Promise((resolve, reject) => {
-        const w = new Worker(scriptUrl);
-        this.worker = w;
-        const t = setTimeout(() => { try { w.terminate(); } catch (_) {} reject(new Error('المحرك ما رد خلال ' + seconds + ' ثانية')); }, seconds * 1000);
-        const onErr = () => { clearTimeout(t); try { w.terminate(); } catch (_) {} reject(new Error('تعذّر تشغيل الملف ' + scriptUrl.split('#')[0] + '، تأكد أنه مرفوع بجانب index.html')); };
-        const onMsg = (e) => {
-          const line = String(e.data || '');
-          if (line.includes('uciok')) {
-            w.postMessage('setoption name Hash value 32');
-            w.postMessage('isready');
-          } else if (line.includes('readyok')) {
-            clearTimeout(t);
-            w.removeEventListener('message', onMsg);
-            w.removeEventListener('error', onErr);
-            resolve();
-          }
-        };
-        w.addEventListener('error', onErr);
-        w.addEventListener('message', onMsg);
-        w.postMessage('uci');
-      });
-      // 1) full engine (strongest); 2) lite engine if the full one does not start
-      try {
-        setText('تنزيل المحرك الكامل (أول مرة فقط)...');
-        throw new Error('lite');
-        await handshake('stockfish-19-single.js#' + encodeURIComponent(wasmUrl), 90);
-        this.ready = true;
-        this.engineName = 'full';
-        return true;
-      } catch (errFull) {
-        this.resetWorker();
-        setText('المحرك الكامل ما اشتغل، أجرب المحرك الخفيف...');
-        try {
-          await handshake('stockfish-19-lite-single.js', 30);
-          this.ready = true;
-          this.engineName = 'lite';
-          return true;
-        } catch (errLite) {
-          this.lastError = 'المحرك الكامل: ' + ((errFull && errFull.message) || errFull) + ' | المحرك الخفيف: ' + ((errLite && errLite.message) || errLite);
-          this.resetWorker();
-          return false;
-        }
-      }
-    },
-    
+    async init() { return true; },
     stopSearch() {
       if (this.worker && this.ready) {
         try { this.worker.postMessage('stop'); } catch (_) {}
@@ -1953,26 +1907,6 @@ function loadPgnGame(pgn, autoStart = true) {
     return true;
   }
 
-async function loadEngineWasmSplit(report = () => {}) {
-  const parts = ['sf-part-00','sf-part-01','sf-part-02','sf-part-03','sf-part-04'];
-  const arrays = [];
-  let total = 0;
-  for (let idx = 0; idx < parts.length; idx++) {
-    const p = parts[idx];
-    report('تنزيل المحرك (أول مرة فقط): الجزء ' + (idx + 1) + ' من ' + parts.length);
-    const r = await fetch(p);
-    if (!r.ok) throw new Error('فشل تنزيل ' + p + ' (HTTP ' + r.status + ')');
-    const buf = new Uint8Array(await r.arrayBuffer());
-    arrays.push(buf);
-    total += buf.byteLength;
-  }
-  report('تجهيز المحرك…');
-  const all = new Uint8Array(total);
-  let off = 0;
-  for (const a of arrays) { all.set(a, off); off += a.byteLength; }
-  return URL.createObjectURL(new Blob([all], { type: 'application/wasm' }));
-}
-
 function stopAnalysis() {
     if (!state.analyzing) return;
     state.analyzeToken++;
@@ -2068,7 +2002,7 @@ async function runAnalysis() {
     $('progressDetail').textContent = '';
 
     if (failed) {
-      $('engineAlertBox').textContent = 'المحرك غير متاح: تعذّر إكمال التحليل بمحرك Stockfish المحلي وتعذّر التحليل السحابي. تأكد من رفع stockfish-19-single.js و stockfish-19-lite-single.wasm بجانب index.html على خادم HTTPS.';
+      $('engineAlertBox').textContent = 'المحرك غير متاح: تعذّر إكمال التحليل بمحرك Stockfish المحلي وتعذّر التحليل السحابي. تأكد من رفع stockfish-19-single.js و stockfish-19-single.wasm بجانب index.html على خادم HTTPS.';
       $('engineAlertBox').classList.add('active');
       $('summaryCoachTitle').textContent = 'توقف التحليل';
       $('summaryCoachText').textContent = 'لم يتم عرض تقييمات تقريبية حفاظاً على دقة المراجعة.';
@@ -3336,12 +3270,12 @@ loadPgnGame = (p, auto = true) => {
   if (ok) { PGN = p; state.flipped = String(state.game.headers.Black).toLowerCase() === user(); state.pzReady = false; if (auto) runAnalysis(); }
   return ok;
 };
-const startEngine = (file = 'stockfish-19-lite-single.js', limit = 30000) => new Promise((res, rej) => {
+const startEngine = (file = FULL, limit = 240000) => new Promise((res, rej) => {
   const w = new Worker(file); WS.push(w);
   const t = setTimeout(() => rej(new Error('المحرك ما رد')), limit);
   w.onerror = () => rej(new Error('ملف المحرك ناقص'));
   w.onmessage = e => { const s = String(e.data);
-    if (s.includes('uciok')) { w.postMessage('setoption name Hash value ' + HASH); w.postMessage('setoption name MultiPV value 2'); w.postMessage('isready'); }
+    if (s.includes('uciok')) { w.postMessage('setoption name Hash value ' + HASH); w.postMessage('setoption name MultiPV value 5'); w.postMessage('isready'); }
     else if (s.includes('readyok')) { clearTimeout(t); res(w); } };
   w.postMessage('uci');
 });
@@ -3363,10 +3297,11 @@ function finish(evals, deep) {
   $(me() === 'w' ? 'sumBlackAcc' : 'sumWhiteAcc').textContent = '—';
   $('progressWrap').classList.remove('active'); state.pzReady = !!deep;
   const rest = store().filter(x => x.k !== gkey());
-  try { localStorage.setItem('cr_games', JSON.stringify([{ k: gkey(), pgn: PGN, e: evals, deep, v: 2 }, ...rest].slice(0, 5))); } catch (_) {}
+  try { localStorage.setItem('cr_games', JSON.stringify([{ k: gkey(), pgn: PGN, e: evals, deep, v: 3, lvl: level() }, ...rest].slice(0, 5))); } catch (_) {}
 }
 const FULL = 'stockfish-19-single.js';
-const NODES = +localStorage.getItem('cr_nodes') || 3e6;
+const LEVELS = { std: ['قياسي (~8 ثواني) • 3430', 8], deep: ['عميق (~20 ثانية) • 3500', 20], max: ['الأقصى (~1:30) • 3560', 90] };
+const level = () => LEVELS[localStorage.getItem('cr_lvl')] ? localStorage.getItem('cr_lvl') : 'max';
 function device() {
   const saved = readJ('cr_dev', null); if (saved) return saved;
   const mobile = /Android|iPhone|iPad|Mobi/i.test(navigator.userAgent), cores = navigator.hardwareConcurrency || 4, mem = navigator.deviceMemory || 8;
@@ -3374,49 +3309,59 @@ function device() {
   if (mem < 4) n = 1; else if (mem < 8) n = Math.min(n, 2);
   return { n, hash: mobile ? 64 : 128, fresh: true };
 }
+let ONE = null, EXTRA = [];
+const one = () => ONE || (HASH = device().hash, ONE = startEngine().catch(e => { ONE = null; throw e; }));
+const idle = w => new Promise(r => { w.onmessage = e => { if (String(e.data) === 'readyok') r(); }; w.postMessage('stop'); w.postMessage('isready'); });
+async function search(fen, go) {
+  if (state.analyzing) { showToast('انتظر حتى تنتهي المراجعة'); throw new Error('busy'); }
+  const w = await one(); await idle(w); return ask(w, fen, go);
+}
+Engine.init = async () => true;
+Engine.stopSearch = () => { if (!state.analyzing && ONE) ONE.then(w => w.postMessage('stop')); };
+Engine.evaluate = async (fen, depth, multipv, cancelled = () => false) => {
+  try { const r = await search(fen, 'go movetime 10000'); return cancelled() ? null : r; } catch (_) { return null; }
+};
+const sel = document.createElement('select'); sel.className = 'btn-secondary'; sel.id = 'lvl'; sel.style.width = '100%';
+Object.entries(LEVELS).forEach(([k, v]) => sel.add(new Option(v[0], k)));
+sel.value = level(); $('btnStartReview').before(sel);
+sel.onchange = () => { localStorage.setItem('cr_lvl', sel.value); runAnalysis(); };
 runAnalysis = async () => {
   const token = ++state.analyzeToken, stale = () => token !== state.analyzeToken;
-  WS.forEach(w => w.terminate()); WS = [];
-  const total = state.positions.length, saved = store().find(x => x.k === gkey());
+  EXTRA.forEach(w => w.terminate()); EXTRA = [];
+  const lvl = level(), total = state.positions.length, saved = store().find(x => x.k === gkey());
   $('engineAlertBox').classList.remove('active');
-  if (saved && saved.v === 2) { finish(saved.e, true); showView('summaryView'); return; }
+  if (saved && saved.v === 3 && saved.lvl === lvl) { state.analyzing = false; finish(saved.e, true); showView('summaryView'); return; }
   let lock;
   try {
+    state.evals = Array(total).fill(null); state.reviews = []; state.currentIdx = 0; state.analyzing = true; state.analyzed = false; state.pzReady = false;
     lock = await navigator.wakeLock?.request('screen').catch(() => null);
-    state.evals = Array(total).fill(null); state.reviews = []; state.currentIdx = 0; state.analyzing = true; state.analyzed = false;
     showView('reviewView'); showToast('جاري تجهيز المحرك…');
-    const dev = device(); HASH = dev.hash;
-    let pool = [];
-    try { pool.push(await startEngine(FULL, 240000)); } catch (_) {}
-    if (stale()) return;
-    if (pool.length) (await Promise.allSettled(Array.from({ length: dev.n - 1 }, () => startEngine(FULL, 240000)))).forEach(r => r.value && pool.push(r.value));
-    const big = pool.length > 0;
-    if (!big) pool = [await startEngine()];
-    else if (dev.fresh) writeJ('cr_dev', { n: pool.length, hash: dev.hash });
-    if (stale()) return;
-    const out = Array(total), t0 = Date.now(); let done = 0, work = total, shown = 0;
-    const tick = c => { done += c; const left = Math.ceil((Date.now() - t0) / done * (work - done) / 60000);
-      if ($('reviewView').classList.contains('active')) $('headerTitle').textContent = `تحليل ${Math.round(done / work * 100)}%${left ? ` — باقي ~${left} د` : ''}`; };
-    const size = Math.ceil(total / pool.length);
-    // كل نسخة تحلل جزءاً من الآخر للأول، فتستفيد من ذاكرتها
-    await Promise.all(pool.map(async (w, k) => {
-      for (let i = Math.min(total, (k + 1) * size) - 1; i >= k * size; i--) {
-        out[i] = await ask(w, state.positions[i], 'go nodes ' + NODES); if (stale()) return;
-        state.evals[i] = out[i]; tick(1);
+    const dev = device(), first = await one(); if (stale()) return;
+    await idle(first);
+    const more = await Promise.allSettled(Array.from({ length: dev.n - 1 }, () => startEngine()));
+    const extra = more.map(r => r.value).filter(Boolean);
+    if (stale()) return extra.forEach(w => w.terminate());
+    EXTRA = extra; const pool = [first, ...extra];
+    if (dev.fresh) writeJ('cr_dev', { n: pool.length, hash: dev.hash });
+    const out = Array(total), deadline = Date.now() + LEVELS[lvl][1] * 1000 - 500;
+    let next = total, done = 0, shown = 0;
+    await Promise.all(pool.map(async w => {
+      while (next > 0 && !stale()) {
+        const i = --next; // من آخر المباراة لأولها
+        const ms = Math.max(10, Math.floor((deadline - Date.now()) / Math.ceil((i + 1) / pool.length)) - 15);
+        out[i] = await ask(w, state.positions[i], 'go movetime ' + ms); if (stale()) return;
+        state.evals[i] = out[i]; done++;
+        if ($('reviewView').classList.contains('active')) $('headerTitle').textContent = `تحليل ${Math.round(done / total * 100)}%`;
         if (shown < total - 1) { state.currentIdx = ++shown; renderBoard(buildSlideMovesForMove(state.game.moves[shown - 1], true)); }
       }
     }));
     if (stale()) return;
-    const sg = me() === 'w' ? 1 : -1, keys = new Set();
-    for (let i = 0; i < total - 1; i++) if (state.positions[i].split(' ')[1] === me() && (out[i][0].score - out[i + 1][0].score) * sg >= 60) keys.add(i).add(i + 1);
-    const queue = [...keys]; work += queue.length * 4;
-    await Promise.all(pool.map(async w => { while (queue.length && !stale()) { const i = queue.shift(); out[i] = await ask(w, state.positions[i], 'go nodes ' + NODES * 4); tick(4); } }));
-    if (stale()) return;
-    pool.forEach(w => w.terminate());
+    EXTRA.forEach(w => w.terminate()); EXTRA = [];
     finish(out, true); state.currentIdx = 0; $('headerTitle').textContent = 'مراجعة المباراة';
     if ($('reviewView').classList.contains('active')) renderBoard();
-    showToast('اكتمل التحليل بالمحرك ' + (big ? 'الكبير' : 'الخفيف') + ' ✓');
+    showToast('اكتمل التحليل ✓');
   } catch (err) {
+    if (stale()) return;
     state.analyzing = false; showView('summaryView');
     $('engineAlertBox').textContent = 'خطأ: ' + err.message; $('engineAlertBox').classList.add('active');
   } finally { lock?.release(); }
@@ -3470,7 +3415,7 @@ const say = (t, c = '#f0f0f0') => { $('puzStatus').textContent = t; $('puzStatus
 const playBtn = document.createElement('button');
 playBtn.className = 'btn-secondary'; playBtn.textContent = 'كمّلها ضد المحرك'; playBtn.style.cssText = 'width:100%;margin-top:8px';
 $('btnPuzNext').closest('.puz-actions').after(playBtn);
-async function engineBest(fens, ms) { const w = await startEngine(), out = []; for (const f of fens) out.push((await ask(w, f, ms))[0]); w.terminate(); return out; }
+async function engineBest(fens, ms) { const out = []; for (const f of fens) out.push((await search(f, 'go movetime ' + ms))[0]); return out; }
 async function start() {
   const id = ++seq, p = state.puzList[state.puzIdx];
   mode = 'move'; failed = solved = false; playBtn.style.display = 'none';
