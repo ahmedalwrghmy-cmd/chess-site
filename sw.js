@@ -1,5 +1,5 @@
-const CACHE = 'chess-review-v6';
-const APP_FILES = ['./index.html','./manifest.json','./icon.svg','./hakim.jpg'];
+const CACHE = 'chess-review-v7';
+const APP_FILES = ['./index.html','./manifest.json','./icon.svg',];
 
 self.addEventListener('install', event => {
   event.waitUntil(

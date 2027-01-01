@@ -244,6 +244,19 @@
 [data-me="w"] .stat-val.b, [data-me="b"] .stat-val.w { display: none; }
 #multipvBox { max-height: 112px; overflow-y: auto; }
 #lvl { margin-bottom: 8px; }
+#lvl { display:grid; grid-template-columns:repeat(3,1fr); gap:4px; padding:4px; margin-bottom:8px; background:var(--surface-2); border-radius:12px; }
+#lvl button { border:0; border-radius:9px; padding:10px 0; background:transparent; color:var(--text-muted); font-weight:800; }
+#lvl button.on { background:var(--green); color:#fff; }
+#lab { position:fixed; inset:0; z-index:90; display:none; flex-direction:column; gap:8px; padding:8px 4px; background:var(--bg); overflow-y:auto; }
+#lab.on { display:flex; }
+.lab-row { display:flex; gap:6px; align-items:center; justify-content:center; flex-wrap:wrap; }
+.lab-row .ctrl-btn, .lab-row .btn-primary { flex:1; width:auto; }
+#labMsg { text-align:center; font-weight:800; min-height:22px; }
+#labBoard { width:min(100vw - 8px, 100vh - 290px); min-width:260px; aspect-ratio:1; margin:0 auto; flex-shrink:0; direction:ltr; }
+#labLine { direction:ltr; }
+.pal { width:44px; height:44px; border:0; border-radius:8px; background:var(--surface-3); color:var(--text); }
+.pal.on { background:var(--green); }
+.pal.del { width:auto; padding:0 10px; height:32px; }
 </style>
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -499,7 +512,7 @@
   'use strict';
 
   /* ==================== CONSTANTS & THRESHOLDS ==================== */
-  const COACH_IMAGE_SRC = 'hakim.jpg';
+  const COACH_IMAGE_SRC = 'data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20viewBox%3D%270%200%2045%2045%27%3E%3Crect%20width%3D%2745%27%20height%3D%2745%27%20fill%3D%27%233d3b38%27%2F%3E%3Cpath%20d%3D%27M22.5%209a4%204%200%200%200-3.2%206.4A6.5%206.5%200%200%200%2018.4%2026C15.4%2027%2011%2031.5%2011%2039h23c0-7.5-4.4-12-7.4-13a6.5%206.5%200%200%200-.9-10.6A4%204%200%200%200%2022.5%209z%27%20fill%3D%27%2381b64c%27%2F%3E%3C%2Fsvg%3E';
 
   const DEFAULT_PGN = `[Site "Chess.com"]
 [Date "2026-12-20"]
@@ -3263,7 +3276,7 @@ $('btnStartReview').after(ng);
 $('btnFetchGames').addEventListener('click', () => localStorage.setItem('cr_user', $('chessComUser').value.trim()));
 
 const _cr = computeReviews;
-computeReviews = () => { const r = _cr(); state.reviews.forEach((v, i) => { if (state.positions[i].split(' ')[1] !== me()) v.cls = 'opp'; }); return r; };
+computeReviews = () => { const r = _cr(); if (state.game.headers.Event !== 'local') state.reviews.forEach((v, i) => { if (state.positions[i].split(' ')[1] !== me()) v.cls = 'opp'; }); return r; };
 const _lp = loadPgnGame;
 loadPgnGame = (p, auto = true) => {
   const ok = _lp(p, false);
@@ -3294,13 +3307,13 @@ function finish(evals, deep) {
   state.evals = evals;
   if (!computeReviews().ok) throw new Error('تحليل ناقص');
   state.analyzed = true; state.analyzing = false; renderSummary(); drawEvalChart();
-  $(me() === 'w' ? 'sumBlackAcc' : 'sumWhiteAcc').textContent = '—';
+  if (state.game.headers.Event !== 'local') $(me() === 'w' ? 'sumBlackAcc' : 'sumWhiteAcc').textContent = '—';
   $('progressWrap').classList.remove('active'); state.pzReady = !!deep;
   const rest = store().filter(x => x.k !== gkey());
   try { localStorage.setItem('cr_games', JSON.stringify([{ k: gkey(), pgn: PGN, e: evals, deep, v: 3, lvl: level() }, ...rest].slice(0, 5))); } catch (_) {}
 }
 const FULL = 'stockfish-19-single.js';
-const LEVELS = { std: ['قياسي (~8 ثواني) • 3430', 8], deep: ['عميق (~20 ثانية) • 3500', 20], max: ['الأقصى (~1:30) • 3560', 90] };
+const LEVELS = { std: ['قياسي', 8], deep: ['عميق', 20], max: ['الأقصى', 90] };
 const level = () => LEVELS[localStorage.getItem('cr_lvl')] ? localStorage.getItem('cr_lvl') : 'max';
 function device() {
   const saved = readJ('cr_dev', null); if (saved) return saved;
@@ -3312,19 +3325,18 @@ function device() {
 let ONE = null, EXTRA = [];
 const one = () => ONE || (HASH = device().hash, ONE = startEngine().catch(e => { ONE = null; throw e; }));
 const idle = w => new Promise(r => { w.onmessage = e => { if (String(e.data) === 'readyok') r(); }; w.postMessage('stop'); w.postMessage('isready'); });
-async function search(fen, go) {
+async function search(fen, go, mpv = 5) {
   if (state.analyzing) { showToast('انتظر حتى تنتهي المراجعة'); throw new Error('busy'); }
-  const w = await one(); await idle(w); return ask(w, fen, go);
+  const w = await one(); await idle(w); w.postMessage('setoption name MultiPV value ' + mpv); return ask(w, fen, go);
 }
 Engine.init = async () => true;
 Engine.stopSearch = () => { if (!state.analyzing && ONE) ONE.then(w => w.postMessage('stop')); };
 Engine.evaluate = async (fen, depth, multipv, cancelled = () => false) => {
   try { const r = await search(fen, 'go movetime 10000'); return cancelled() ? null : r; } catch (_) { return null; }
 };
-const sel = document.createElement('select'); sel.className = 'btn-secondary'; sel.id = 'lvl'; sel.style.width = '100%';
-Object.entries(LEVELS).forEach(([k, v]) => sel.add(new Option(v[0], k)));
-sel.value = level(); $('btnStartReview').before(sel);
-sel.onchange = () => { localStorage.setItem('cr_lvl', sel.value); runAnalysis(); };
+const seg = document.createElement('div'); seg.id = 'lvl';
+Object.entries(LEVELS).forEach(([k, v]) => { const b = document.createElement('button'); b.textContent = v[0]; b.className = level() === k ? 'on' : ''; b.onclick = () => { localStorage.setItem('cr_lvl', k); [...seg.children].forEach(x => x.classList.toggle('on', x === b)); runAnalysis(); }; seg.append(b); });
+$('btnStartReview').before(seg);
 runAnalysis = async () => {
   const token = ++state.analyzeToken, stale = () => token !== state.analyzeToken;
   EXTRA.forEach(w => w.terminate()); EXTRA = [];
@@ -3337,7 +3349,7 @@ runAnalysis = async () => {
     lock = await navigator.wakeLock?.request('screen').catch(() => null);
     showView('reviewView'); showToast('جاري تجهيز المحرك…');
     const dev = device(), first = await one(); if (stale()) return;
-    await idle(first);
+    await idle(first); first.postMessage('setoption name MultiPV value 5');
     const more = await Promise.allSettled(Array.from({ length: dev.n - 1 }, () => startEngine()));
     const extra = more.map(r => r.value).filter(Boolean);
     if (stale()) return extra.forEach(w => w.terminate());
@@ -3363,7 +3375,7 @@ runAnalysis = async () => {
   } catch (err) {
     if (stale()) return;
     state.analyzing = false; showView('summaryView');
-    $('engineAlertBox').textContent = 'خطأ: ' + err.message; $('engineAlertBox').classList.add('active');
+    $('engineAlertBox').textContent = location.protocol === 'file:' ? 'افتح الموقع من رابط github.io في المتصفح، مش من ملف index.html على الجهاز' : 'خطأ: ' + err.message; $('engineAlertBox').classList.add('active');
   } finally { lock?.release(); }
 };
 new ResizeObserver(() => sizeBoards()).observe($('boardStage'));
@@ -3377,7 +3389,9 @@ function spent(i) {
   return c[i] === undefined ? null : Math.max(0, Math.round((i >= 2 ? c[i - 2] : base) - c[i] + inc));
 }
 function record() {
-  const drill = readJ('cr_drill', {}), ph = [0, 0, 0]; let n = 0, fast = 0;
+  if (state.game.headers.Event === 'local') return;
+  const drill = readJ('cr_drill', {}), old = { ...drill }, ph = [0, 0, 0]; let n = 0, fast = 0;
+  state.positions.forEach(f => delete drill[f]);
   state.reviews.forEach((r, i) => {
     if (!r || !BAD.includes(r.cls) || !r.bestUci) return;
     const fen = state.positions[i], secs = spent(i);
@@ -3386,7 +3400,7 @@ function record() {
     for (const u of (r.bestPv && r.bestPv.length ? r.bestPv : [r.bestUci]).slice(0, 5)) { if (!sim.moveUci(u)) break; line.push(u); }
     if (line.length % 2 === 0) line.pop();
     const win = state.evals[i][0].score * (me() === 'w' ? 1 : -1) >= 300;
-    if (line.length && !drill[fen]) drill[fen] = { line, exp: r.explanation, secs, win, lv: 0, due: 0 };
+    if (line.length) drill[fen] = { lv: 0, due: 0, ...old[fen], line, exp: r.explanation, secs, win };
   });
   writeJ('cr_drill', drill);
   const h = state.game.headers, k = state.positions[state.positions.length - 1];
@@ -3481,12 +3495,144 @@ onPuzzleClick = async sq => {
 $('btnPuzRetry').onclick = () => start();
 $('btnPuzNext').onclick = () => { if (solved) state.puzList.splice(state.puzIdx, 1); else state.puzIdx++; if (state.puzIdx >= state.puzList.length) state.puzIdx = 0; start(); };
 $('btnPuzHint').onclick = () => { const p = state.puzList[state.puzIdx], u = p && !solved && p.line[state.puzStep]; if (!u) return; failed = true; drawArrows($('puzzleArrowLayer'), [{ from: u.slice(0, 2), to: u.slice(2, 4), color: '#81b64c' }], p.turn === 'b'); };
+/* ===== التحليل اليدوي واللعب وترتيب الوضعية ===== */
+const START = new Chess().fen();
+const lab = document.createElement('div'); lab.id = 'lab';
+lab.innerHTML = '<div class="lab-row"><button class="ctrl-btn" id="labBack">› رجوع</button><b id="labTitle"></b></div><div id="labMsg"></div><div id="labBoard"><div class="board-grid" id="labGrid"></div></div><div id="labLine" class="lab-row"></div><div id="labPal" class="lab-row"></div><div id="labCtl" class="lab-row"></div>';
+document.body.append(lab);
+let L, lr = 0;
+const msg = t => $('labMsg').textContent = t;
+const play = (c, u) => c.moveUci(u) || c.moveUci(u + 'q');
+const tail = () => L.moves.length ? L.moves[L.moves.length - 1].line || [] : L.best;
+function posAt(n) {
+  const c = new Chess(L.base); let last = null;
+  L.moves.forEach(m => last = play(c, m.uci));
+  for (let i = 0; i < n; i++) last = play(c, tail()[i]) || last;
+  return { c, last };
+}
+function btn(box, html, fn, cls = 'ctrl-btn') { const b = document.createElement('button'); b.className = cls; b.innerHTML = html; b.onclick = fn; $(box).append(b); }
+function openLab(mode, o = {}) {
+  lr++; L = { mode, base: START, moves: [], best: [], pos: 0, sel: null, flip: false, piece: 'move', ...o };
+  lab.classList.add('on'); $('labTitle').textContent = { draft: 'التحليل اليدوي', play: 'مباراة جديدة', edit: 'رتّب الوضعية' }[mode]; msg(''); draw();
+}
+function draw() {
+  const { c, last } = L.mode === 'edit' ? { c: L.ed, last: null } : posAt(L.pos), m = L.moves[L.moves.length - 1];
+  renderGrid($('labGrid'), c, L.flip, { hlFrom: L.mode === 'edit' ? L.sel : last?.from, hlTo: last?.to, selectedSq: L.mode === 'edit' ? null : L.sel, badge: m?.meta && !L.pos ? { sq: m.uci.slice(2, 4), color: m.meta.color, sym: m.meta.sym } : null, onClick: labClick });
+  ['labLine', 'labPal', 'labCtl'].forEach(id => $(id).replaceChildren());
+  if (L.mode === 'edit') {
+    ['wk', 'wq', 'wr', 'wb', 'wn', 'wp', 'bk', 'bq', 'br', 'bb', 'bn', 'bp', 'move', 'x'].forEach(p => btn('labPal', PIECE_SVG[p] || (p === 'x' ? '✕' : '✋'), () => { L.piece = p; L.sel = null; draw(); }, 'pal' + (L.piece === p ? ' on' : '')));
+    btn('labCtl', L.ed.turn === 'w' ? 'الدور: الأبيض' : 'الدور: الأسود', () => { L.ed.turn = L.ed.turn === 'w' ? 'b' : 'w'; draw(); });
+    btn('labCtl', 'مسح', () => { L.ed.board.forEach(r => r.fill(null)); draw(); });
+    btn('labCtl', 'الأصلية', () => { L.ed = new Chess(); draw(); });
+    btn('labCtl', 'حلّل أفضل نقلة', solve, 'btn-primary');
+    return;
+  }
+  if (L.mode === 'draft') { const t = posAt(0).c; tail().forEach((u, i) => { const r = play(t, u); if (r) btn('labLine', r.san, () => { L.pos = i + 1; draw(); }, 'move-chip' + (L.pos === i + 1 ? ' active' : '')); }); }
+  if (L.mode === 'draft') {
+    btn('labCtl', '‹', () => { if (L.pos) { L.pos--; draw(); } });
+    btn('labCtl', '›', () => { if (L.pos < tail().length) { L.pos++; draw(); } });
+  }
+  btn('labCtl', '↶ تراجع', () => { lr++; L.moves.pop(); L.pos = 0; L.sel = null; msg(''); draw(); });
+  if (L.mode === 'play') btn('labCtl', 'حلّل المباراة', finishGame, 'btn-primary');
+}
+function labClick(sq) {
+  if (L.mode === 'edit') {
+    const b = L.ed.board, { r, c } = L.ed.sqToRC(sq);
+    if (L.piece === 'x') b[r][c] = null;
+    else if (L.piece !== 'move') b[r][c] = { c: L.piece[0], t: L.piece[1] };
+    else if (L.sel) { const f = L.ed.sqToRC(L.sel), p = b[f.r][f.c]; b[f.r][f.c] = null; b[r][c] = p; L.sel = null; }
+    else if (b[r][c]) L.sel = sq;
+    return draw();
+  }
+  const { c } = posAt(L.pos);
+  if (L.sel) {
+    const res = play(c, L.sel + sq);
+    if (res) {
+      const adopt = tail().slice(0, L.pos), t = posAt(0).c;
+      adopt.forEach(u => { const x = play(t, u); L.moves.push({ uci: u, san: x.san }); });
+      L.moves.push({ uci: res.uci, san: res.san }); L.pos = 0; L.sel = null; draw();
+      return L.mode === 'draft' ? judge() : null;
+    }
+  }
+  const p = c.sqToRC(sq), pc = c.board[p.r][p.c]; L.sel = pc && pc.c === c.turn ? sq : null; draw();
+}
+async function judge() {
+  const id = ++lr, m = L.moves[L.moves.length - 1], before = new Chess(L.base);
+  L.moves.slice(0, -1).forEach(x => play(before, x.uci));
+  const fen = before.fen(), sg = before.turn === 'w' ? 1 : -1; play(before, m.uci);
+  msg('جاري المراجعة…');
+  try {
+    const a = (await search(fen, 'go nodes 100000', 1))[0]; if (id !== lr) return;
+    const b = (await search(before.fen(), 'go nodes 100000', 1))[0]; if (id !== lr) return;
+    const after = cpToWinPct(sg * b.score), loss = Math.max(0, cpToWinPct(sg * a.score) - after);
+    let cls = classifyMove(loss, a.best === m.uci);
+    if ((a.best === m.uci || loss <= 2) && after >= 50 && typeof analyzeTacticalSacrifice === 'function' && analyzeTacticalSacrifice(fen, m.uci, b.pv).isSacrifice) cls = 'brilliant';
+    m.meta = CLS_META[cls]; m.line = b.pv.slice(0, 5); msg(`${m.san} — ${m.meta.label}`); draw();
+  } catch (e) { if (id === lr) msg('تعذّرت المراجعة، حاول مرة ثانية'); }
+}
+async function solve() {
+  const ed = L.ed, all = ed.board.flat(), kings = s => all.filter(x => x && x.t === 'k' && x.c === s).length;
+  ed.castling = '-'; ed.ep = null;
+  if (kings('w') !== 1 || kings('b') !== 1) return msg('لازم ملك واحد لكل طرف');
+  if ([...ed.board[0], ...ed.board[7]].some(x => x && x.t === 'p')) return msg('ما ينفع بيدق في الصف الأول أو الأخير');
+  if (ed.inCheck(ed.turn === 'w' ? 'b' : 'w') || !ed.legalMoves().length) return msg('الوضعية غير قانونية أو ما فيها نقلات');
+  const fen = ed.fen(), id = ++lr, flip = L.flip; msg('جاري المراجعة…');
+  try {
+    const a = (await search(fen, 'go movetime 5000', 1))[0]; if (id !== lr) return;
+    openLab('draft', { base: fen, best: a.pv.slice(0, 5), ret: { ed, flip } });
+    msg('أفضل نقلة: ' + play(new Chess(fen), a.best).san);
+  } catch (e) { msg('تعذّر التحليل'); }
+}
+function finishGame() {
+  if (L.moves.length < 2) return msg('العب نقلتين على الأقل');
+  const body = L.moves.map((m, i) => (i % 2 ? '' : (i / 2 + 1) + '. ') + m.san).join(' ');
+  lab.classList.remove('on'); showView('summaryView');
+  loadPgnGame(`[Event "local"]\n[White "أنا"]\n[Black "صديقي"]\n\n${body}`);
+}
+$('labBack').onclick = () => { lr++; if (L.mode === 'draft' && L.ret) return openLab('edit', L.ret); lab.classList.remove('on'); };
+let rsel = null;
+onBoardSquareClick = sq => {
+  if (state.analyzing) return;
+  const i = state.currentIdx;
+  if (rsel) {
+    const fen = state.positions[rsel.idx], r = play(new Chess(fen), rsel.sq + sq);
+    if (r) { rsel = null; state.selectedSq = null; renderBoard(); openLab('draft', { base: fen, flip: state.flipped, moves: [{ uci: r.uci, san: r.san }] }); return judge(); }
+  }
+  let c = new Chess(state.positions[i]), idx = i, from = sq; rsel = null;
+  const { r, c: col } = c.sqToRC(sq), pc = c.board[r][col];
+  if (pc && pc.c !== c.turn && i > 0) { idx = i - 1; const last = state.game.moves[i - 1]; if (sq === last.to) from = last.from; c = new Chess(state.positions[idx]); }
+  const f = c.sqToRC(from), own = c.board[f.r][f.c];
+  if (pc && own && own.c === c.turn) rsel = { sq: from, idx };
+  state.selectedSq = rsel ? sq : null; renderBoard();
+};
+function removeGame(pgn) {
+  const p = parsePgn(pgn), fens = [p.startFen, ...p.moves.map(m => m.fenAfter)];
+  writeJ('chess_hist_v2', readJ('chess_hist_v2', []).filter(h => h.pgn !== pgn));
+  writeJ('cr_games', store().filter(x => x.pgn !== pgn));
+  writeJ('cr_stats', readJ('cr_stats', []).filter(x => x.k !== fens[fens.length - 1]));
+  const d = readJ('cr_drill', {}); fens.slice(1).forEach(f => delete d[f]); writeJ('cr_drill', d);
+  writeJ('cr_del', [...readJ('cr_del', []), pgn.slice(-200)]);
+}
+const _rh = renderHistory;
+renderHistory = () => {
+  $('historyList').innerHTML = '';
+  _rh();
+  const hist = readJ('chess_hist_v2', []).filter(h => h && typeof h.pgn === 'string');
+  if (!hist.length) $('historySection').style.display = 'none';
+  $('historyList').querySelectorAll('.game-item').forEach((el, i) => {
+    const x = document.createElement('button'); x.className = 'pal del'; x.textContent = '🗑';
+    x.onclick = e => { e.stopPropagation(); if (x.textContent === '🗑') { x.textContent = 'تأكيد؟'; return; } removeGame(hist[i].pgn); renderHistory(); };
+    el.append(x);
+  });
+};
+const entry = (text, fn) => { const b = document.createElement('button'); b.className = 'modal-action-btn'; b.textContent = text; b.onclick = () => { $('newGameModal').classList.remove('active'); fn(); }; return b; };
+$('newGameModal').querySelector('.modal-body').prepend(entry('♟ العب بنفسك أو مع صديق', () => openLab('play')), entry('✎ رتّب وضعية وحلّلها', () => openLab('edit', { ed: new Chess() })));
 (async () => {
   try {
     const a = await (await fetch(`https://api.chess.com/pub/player/${encodeURIComponent(user())}/games/archives`)).json();
     for (const url of a.archives.slice(-3).reverse()) {
       const g = (await (await fetch(url)).json()).games.filter(g => g.pgn && g.rules === 'chess' && g.time_class !== 'daily' && parseInt(g.time_control) >= 600).pop();
-      if (g) return loadPgnGame(g.pgn);
+      if (g) { if (readJ('cr_del', []).includes(g.pgn.slice(-200))) break; return loadPgnGame(g.pgn); }
     }
   } catch (_) {}
   const last = store()[0];
